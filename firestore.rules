@@ -1,0 +1,264 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$');
+    }
+
+    function isRoomParticipant(roomData) {
+      return roomData.hostUid == request.auth.uid || roomData.guestUid == request.auth.uid;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'matchesPlayed', 'wins', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'matchesPlayed', 'wins', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24
+        && data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 1000000
+        && data.wins is int && data.wins >= 0 && data.wins <= data.matchesPlayed
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode', 'hostUid', 'guestUid', 'hostColor', 'guestColor',
+          'status', 'roundNumber', 'roundPhase', 'hostRoundWins', 'guestRoundWins',
+          'lastRoundWinnerUid', 'roundStartAtMs', 'roundDurationSec', 'winnerUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode', 'hostUid', 'guestUid', 'hostColor', 'guestColor',
+          'status', 'roundNumber', 'roundPhase', 'hostRoundWins', 'guestRoundWins',
+          'lastRoundWinnerUid', 'roundStartAtMs', 'roundDurationSec', 'winnerUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.roomCode is string && data.roomCode == roomCode && isValidRoomCode(data.roomCode)
+        && data.hostUid is string && isValidId(data.hostUid)
+        && data.guestUid is string && (data.guestUid == '' || isValidId(data.guestUid))
+        && data.hostColor is string && data.hostColor in ['red', 'blue']
+        && data.guestColor is string && data.guestColor in ['red', 'blue']
+        && data.hostColor != data.guestColor
+        && data.status is string && data.status in ['waiting', 'playing', 'finished']
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 3
+        && data.roundPhase is string && data.roundPhase in ['countdown', 'active', 'intermission']
+        && data.hostRoundWins is int && data.hostRoundWins >= 0 && data.hostRoundWins <= 2
+        && data.guestRoundWins is int && data.guestRoundWins >= 0 && data.guestRoundWins <= 2
+        && data.lastRoundWinnerUid is string && data.lastRoundWinnerUid.size() <= 128
+        && data.roundStartAtMs is int && data.roundStartAtMs >= 0
+        && data.roundDurationSec is int && data.roundDurationSec >= 30 && data.roundDurationSec <= 600
+        && data.winnerUid is string && data.winnerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoomPlayer(data, playerUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'hp', 'ready', 'connected',
+          'shotsFired', 'hits', 'headshots', 'damageDealt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'hp', 'ready', 'connected',
+          'shotsFired', 'hits', 'headshots', 'damageDealt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == playerUid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24
+        && data.hp is int && data.hp >= 0 && data.hp <= 500
+        && data.ready is bool
+        && data.connected is bool
+        && data.shotsFired is int && data.shotsFired >= 0 && data.shotsFired <= 10000
+        && data.hits is int && data.hits >= 0 && data.hits <= 10000
+        && data.headshots is int && data.headshots >= 0 && data.headshots <= 10000
+        && data.damageDealt is int && data.damageDealt >= 0 && data.damageDealt <= 100000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoomEvent(data) {
+      return data.keys().hasAll(['fromUid', 'type', 'zone', 'damage', 'roundNumber', 'seq', 'createdAt'])
+        && data.keys().hasOnly(['fromUid', 'type', 'zone', 'damage', 'roundNumber', 'seq', 'createdAt'])
+        && data.fromUid is string && data.fromUid == request.auth.uid
+        && data.type is string && data.type in ['shot', 'hit']
+        && data.zone is string && data.zone in ['none', 'head', 'torso', 'limb']
+        && data.damage is int && data.damage in [0, 15, 25, 50]
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 3
+        && data.seq is int && data.seq >= 1 && data.seq <= 10000
+        && data.createdAt == request.time;
+    }
+
+    // --- User Profiles (Strict Owner Isolation) ---
+    match /userProfiles/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(uid) && request.auth.uid == uid && isValidUserProfile(incoming());
+      allow update: if isVerifiedUser() && isValidId(uid) && request.auth.uid == uid
+        && isValidUserProfile(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'matchesPlayed', 'wins', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- 1v1 Best-of-3 Multiplayer Rooms ---
+    match /rooms/{roomCode} {
+      allow get: if isVerifiedUser() && isValidRoomCode(roomCode);
+      allow list: if isVerifiedUser() && (resource.data.hostUid == request.auth.uid || resource.data.guestUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().guestUid == ''
+        && incoming().status == 'waiting'
+        && incoming().roundNumber == 1
+        && incoming().roundPhase == 'countdown'
+        && incoming().hostRoundWins == 0
+        && incoming().guestRoundWins == 0
+        && incoming().lastRoundWinnerUid == ''
+        && incoming().roundStartAtMs == 0
+        && incoming().winnerUid == ''
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && existing().status != 'finished'
+        && (
+          // Action 1: Guest joins an open waiting room
+          (existing().status == 'waiting'
+            && existing().guestUid == ''
+            && incoming().guestUid == request.auth.uid
+            && request.auth.uid != existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'updatedAt'])) ||
+          // Action 2: Host swaps Red/Blue team colors while waiting
+          (existing().status == 'waiting'
+            && request.auth.uid == existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostColor', 'guestColor', 'updatedAt'])) ||
+          // Action 3: Host starts Round 1 once guest has joined
+          (existing().status == 'waiting'
+            && existing().guestUid != ''
+            && request.auth.uid == existing().hostUid
+            && incoming().status == 'playing'
+            && incoming().roundNumber == 1
+            && incoming().roundPhase == 'countdown'
+            && incoming().roundStartAtMs > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roundNumber', 'roundPhase', 'roundStartAtMs', 'updatedAt'])) ||
+          // Action 4: Either participant activates round after countdown
+          (existing().status == 'playing'
+            && isRoomParticipant(existing())
+            && existing().roundPhase == 'countdown'
+            && incoming().roundPhase == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['roundPhase', 'updatedAt'])) ||
+          // Action 5: Either participant concludes current round (intermission or match finished)
+          (existing().status == 'playing'
+            && isRoomParticipant(existing())
+            && existing().roundPhase == 'active'
+            && incoming().roundPhase == 'intermission'
+            && (incoming().lastRoundWinnerUid == 'draw'
+              || incoming().lastRoundWinnerUid == existing().hostUid
+              || incoming().lastRoundWinnerUid == existing().guestUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'roundPhase', 'hostRoundWins', 'guestRoundWins', 'lastRoundWinnerUid', 'status', 'winnerUid', 'updatedAt'
+            ])) ||
+          // Action 6: Host (or participant) advances from intermission to next round countdown
+          (existing().status == 'playing'
+            && isRoomParticipant(existing())
+            && existing().roundPhase == 'intermission'
+            && incoming().roundPhase == 'countdown'
+            && incoming().roundStartAtMs > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'roundNumber', 'roundPhase', 'roundStartAtMs', 'lastRoundWinnerUid', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if false;
+
+      // --- Subcollection: Players inside Room ---
+      match /players/{uid} {
+        allow get: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(uid)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+
+        allow list: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(uid)
+          && request.auth.uid == uid
+          && isValidRoomPlayer(incoming(), uid)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+
+        allow update: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(uid)
+          && request.auth.uid == uid
+          && isValidRoomPlayer(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'hp', 'ready', 'connected',
+            'shotsFired', 'hits', 'headshots', 'damageDealt', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+
+        allow delete: if false;
+      }
+
+      // --- Subcollection: Append-only Round-Scoped Events ---
+      match /events/{eventId} {
+        allow get: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(eventId)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+
+        allow list: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(eventId)
+          && isValidRoomEvent(incoming())
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data)
+          && get(/databases/$(database)/documents/rooms/$(roomCode)).data.status == 'playing'
+          && incoming().roundNumber == get(/databases/$(database)/documents/rooms/$(roomCode)).data.roundNumber;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Room Raiders AR",
+  "description": "1v1 camera-based AR laser tag with a 3D sci-fi blaster, tactical HUD, ammo and reload mechanics, and procedural audio effects.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

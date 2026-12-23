@@ -1,0 +1,261 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Player-owned callsign and basic match counters stored per authenticated UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Player callsign shown in lobbies and matches."
+        },
+        "matchesPlayed": {
+          "type": "integer",
+          "description": "Total completed matches."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total matches won."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "displayName", "matchesPlayed", "wins", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "1v1 Best-of-3 AR laser tag room identified by a 4-character code.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$",
+          "description": "4-character room code excluding confusing characters (O/0, I/1)."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the player who created the room."
+        },
+        "guestUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the joining opponent, or empty string while waiting."
+        },
+        "hostColor": {
+          "type": "string",
+          "enum": ["red", "blue"],
+          "description": "Shirt/team color assigned to host."
+        },
+        "guestColor": {
+          "type": "string",
+          "enum": ["red", "blue"],
+          "description": "Shirt/team color assigned to guest."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"],
+          "description": "Lifecycle status of the room."
+        },
+        "roundNumber": {
+          "type": "integer",
+          "description": "Current round index (1 to 3)."
+        },
+        "roundPhase": {
+          "type": "string",
+          "enum": ["countdown", "active", "intermission"],
+          "description": "Current phase inside the active round."
+        },
+        "hostRoundWins": {
+          "type": "integer",
+          "description": "Rounds won by host (0 to 2)."
+        },
+        "guestRoundWins": {
+          "type": "integer",
+          "description": "Rounds won by guest (0 to 2)."
+        },
+        "lastRoundWinnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of last round winner, 'draw', or empty string."
+        },
+        "roundStartAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when current round countdown finishes."
+        },
+        "roundDurationSec": {
+          "type": "integer",
+          "description": "Maximum duration of each round in seconds."
+        },
+        "winnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Winning UID, 'draw', or empty string while match is active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last room state update."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "guestUid",
+        "hostColor",
+        "guestColor",
+        "status",
+        "roundNumber",
+        "roundPhase",
+        "hostRoundWins",
+        "guestRoundWins",
+        "lastRoundWinnerUid",
+        "roundStartAtMs",
+        "roundDurationSec",
+        "winnerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Per-player state inside a room; written only by that player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Authenticated UID matching document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Callsign displayed on lobby and HUD."
+        },
+        "hp": {
+          "type": "integer",
+          "description": "Current hit points (0 to 500)."
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "Whether the player is ready to start."
+        },
+        "connected": {
+          "type": "boolean",
+          "description": "Whether the player is currently connected."
+        },
+        "shotsFired": {
+          "type": "integer",
+          "description": "Total shots fired across the match."
+        },
+        "hits": {
+          "type": "integer",
+          "description": "Total hits landed across the match."
+        },
+        "headshots": {
+          "type": "integer",
+          "description": "Total headshots landed across the match."
+        },
+        "damageDealt": {
+          "type": "integer",
+          "description": "Total damage dealt across the match."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "hp",
+        "ready",
+        "connected",
+        "shotsFired",
+        "hits",
+        "headshots",
+        "damageDealt",
+        "updatedAt"
+      ]
+    },
+    "RoomEvent": {
+      "title": "RoomEvent",
+      "description": "Immutable shot or hit event scoped to a round number.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the shooter."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["shot", "hit"],
+          "description": "Event kind."
+        },
+        "zone": {
+          "type": "string",
+          "enum": ["none", "head", "torso", "limb"],
+          "description": "Hit zone reported by the shooter."
+        },
+        "damage": {
+          "type": "integer",
+          "description": "Damage value (0, 15, 25, or 50)."
+        },
+        "roundNumber": {
+          "type": "integer",
+          "description": "Round number when this event occurred (1 to 3)."
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Monotonic per-shooter sequence counter."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when event was recorded."
+        }
+      },
+      "required": ["fromUid", "type", "zone", "damage", "roundNumber", "seq", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/userProfiles/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private player callsign and win/match stats scoped to owner UID."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "1v1 Best-of-3 laser tag rooms keyed by 4-character room code."
+    },
+    "/rooms/{roomCode}/players/{uid}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Individual player HP, readiness, and match stats inside a room."
+    },
+    "/rooms/{roomCode}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/RoomEvent" },
+      "description": "Append-only shot and hit events exchanged between the two players."
+    }
+  }
+}
