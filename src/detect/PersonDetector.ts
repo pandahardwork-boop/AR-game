@@ -29,8 +29,8 @@ export interface DetectedPersonZones {
   limbs: Array<{ a: ScreenPoint2D; b: ScreenPoint2D; width: number }>;
 }
 
-const MIN_LANDMARK_VISIBILITY = 0.36;
-const POSE_MAX_AGE_MS = 350;
+const MIN_LANDMARK_VISIBILITY = 0.34;
+const POSE_MAX_AGE_MS = 450;
 
 function mapLandmarkToScreen(
   lm: NormalizedLandmark,

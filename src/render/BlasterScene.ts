@@ -109,8 +109,10 @@ export class BlasterSceneController {
     );
     this.camera.position.set(0, 0, 0);
 
+    const isMobile =
+      window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !isMobile,
       alpha: true,
       powerPreference: 'high-performance',
     });
@@ -119,7 +121,7 @@ export class BlasterSceneController {
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+      this.isSoftwareGl || isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5),
     );
     this.renderer.setSize(this.width, this.height);
     this.renderer.domElement.style.display = 'block';

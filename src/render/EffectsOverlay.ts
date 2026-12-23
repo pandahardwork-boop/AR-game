@@ -33,6 +33,7 @@ export class EffectsOverlayController {
   private disposed = false;
   private width = 1280;
   private height = 720;
+  private needsClear = false;
   private resizeObserver: ResizeObserver;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -158,7 +159,9 @@ export class EffectsOverlayController {
   private handleResize(): void {
     const parent = this.canvas.parentElement;
     if (!parent) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isMobile =
+      window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    const dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.width = Math.max(1, parent.clientWidth);
     this.height = Math.max(1, parent.clientHeight);
     this.canvas.width = Math.floor(this.width * dpr);
@@ -185,6 +188,25 @@ export class EffectsOverlayController {
     const ctx = this.ctx;
     if (!ctx) return;
 
+    let hasActive = this.flashLife > 0;
+    if (!hasActive) {
+      for (let i = 0; i < this.pool.length; i++) {
+        if (this.pool[i].active) {
+          hasActive = true;
+          break;
+        }
+      }
+    }
+
+    if (!hasActive) {
+      if (this.needsClear) {
+        ctx.clearRect(0, 0, this.width, this.height);
+        this.needsClear = false;
+      }
+      return;
+    }
+
+    this.needsClear = true;
     ctx.clearRect(0, 0, this.width, this.height);
 
     // Additive muzzle flash bloom + brief center laser tracer

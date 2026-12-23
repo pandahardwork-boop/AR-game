@@ -47,11 +47,15 @@ export class WebCameraFrameProvider implements CameraFrameProvider {
     }
 
     try {
+      const isMobile =
+        typeof window !== 'undefined' &&
+        (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: isMobile ? 640 : 960 },
+          height: { ideal: isMobile ? 480 : 540 },
+          frameRate: { ideal: 30, max: 30 },
         },
         audio: false,
       });

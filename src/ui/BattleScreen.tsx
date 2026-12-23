@@ -120,6 +120,7 @@ export function BattleScreen({
   const blasterMountRef = useRef<HTMLDivElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const shakeContainerRef = useRef<HTMLDivElement | null>(null);
+  const enemyNameplateRef = useRef<HTMLDivElement | null>(null);
 
   const cameraProviderRef = useRef<WebCameraFrameProvider | null>(null);
   const blasterCtrlRef = useRef<BlasterSceneController | null>(null);
@@ -153,7 +154,6 @@ export function BattleScreen({
   const [debugZones, setDebugZones] = useState<DetectedPersonZones | null>(null);
   const [debugHit, setDebugHit] = useState<HitZoneResult | null>(null);
   const [targetZone, setTargetZone] = useState<HitZone>('none');
-  const [enemyHeadPos, setEnemyHeadPos] = useState<{ x: number; y: number } | null>(null);
   const [magPickup, setMagPickup] = useState<FloatingMagPickup | null>(null);
   const [hitMarkerKey, setHitMarkerKey] = useState<number>(0);
   const [hurtFlashKey, setHurtFlashKey] = useState<number>(0);
@@ -179,7 +179,13 @@ export function BattleScreen({
   const damageRef = useRef<number>(0);
   const lastShotMsRef = useRef<number>(0);
   const lastDamageTakenMsRef = useRef<number>(0);
+  const lastLocalHitMsRef = useRef<number>(0);
   const lastMissBannerMsRef = useRef<number>(0);
+  const lastMissWriteMsRef = useRef<number>(0);
+  const lastShotSoundWriteMsRef = useRef<number>(0);
+  const latestOppDamageRef = useRef<number>(0);
+  const appliedOppDamageRef = useRef<number>(0);
+  const prevTargetZoneRef = useRef<HitZone>('none');
   const comboTotalRef = useRef<number>(0);
   const comboTimerRef = useRef<number>(0);
   const reloadStartMsRef = useRef<number>(0);
@@ -284,12 +290,17 @@ export function BattleScreen({
       comboTotalRef.current = 0;
       setComboText(null);
       setMagPickup(null);
-      setEnemyHeadPos(null);
+      if (enemyNameplateRef.current) {
+        enemyNameplateRef.current.style.opacity = '0';
+      }
       showBanner(null);
 
       roundEndedRef.current = false;
       oppSawPositiveInRoundRef.current = false;
       lastDamageTakenMsRef.current = 0;
+      lastLocalHitMsRef.current = 0;
+      appliedOppDamageRef.current = latestOppDamageRef.current;
+      prevTargetZoneRef.current = 'none';
 
       hpRef.current = GameConfig.MAX_HP;
       setHp(GameConfig.MAX_HP);
@@ -492,57 +503,81 @@ export function BattleScreen({
     return detector.evaluateCrosshairHit(viewW * 0.5, viewH * 0.5);
   }, []);
 
-  // Run real on-device person detection loop (~15 Hz) + floating enemy head nameplate + AR mag scan collect
+  // Adaptive non-overlapping on-device person detection loop (never freezes taps/FIRE on mobile!)
   useEffect(() => {
     if (phase !== 'playing' || cameraStatus !== 'active') {
-      setTargetZone('none');
-      setEnemyHeadPos(null);
+      if (prevTargetZoneRef.current !== 'none') {
+        prevTargetZoneRef.current = 'none';
+        setTargetZone('none');
+      }
+      if (enemyNameplateRef.current) {
+        enemyNameplateRef.current.style.opacity = '0';
+      }
       setDebugZones(null);
       setDebugHit(null);
       return;
     }
 
-    const id = window.setInterval(() => {
+    let cancelled = false;
+    let timerId = 0;
+
+    const runStep = () => {
+      if (cancelled) return;
+      const t0 = performance.now();
       const video = videoRef.current;
       const detector = detectorRef.current;
       const root = rootRef.current;
-      if (!video || !detector || !root) return;
 
-      const viewW = root.clientWidth || window.innerWidth;
-      const viewH = root.clientHeight || window.innerHeight;
-      const zoom = isAimingRef.current ? GameConfig.AIM_ZOOM_SCALE : 1;
+      if (video && detector && root) {
+        const viewW = root.clientWidth || window.innerWidth;
+        const viewH = root.clientHeight || window.innerHeight;
+        const zoom = isAimingRef.current ? GameConfig.AIM_ZOOM_SCALE : 1;
 
-      const zones = detector.detectFrame(video, viewW, viewH, zoom);
-      const hit = evaluateCurrentCrosshair();
-      setTargetZone(hit.zone);
+        const zones = detector.detectFrame(video, viewW, viewH, zoom);
+        const hit = evaluateCurrentCrosshair();
 
-      // Update floating enemy nameplate above detected person's head (video 00:01)
-      if (zones?.head) {
-        setEnemyHeadPos({
-          x: Math.max(48, Math.min(viewW - 48, zones.head.cx)),
-          y: Math.max(44, zones.head.cy - zones.head.r - 18),
-        });
-      } else if (zones && zones.torso.length >= 2) {
-        const topX = (zones.torso[0].x + zones.torso[1].x) * 0.5;
-        const topY = Math.min(zones.torso[0].y, zones.torso[1].y);
-        setEnemyHeadPos({
-          x: Math.max(48, Math.min(viewW - 48, topX)),
-          y: Math.max(44, topY - 26),
-        });
-      } else {
-        setEnemyHeadPos(null);
+        if (hit.zone !== prevTargetZoneRef.current) {
+          prevTargetZoneRef.current = hit.zone;
+          setTargetZone(hit.zone);
+        }
+
+        // Direct DOM update for floating red enemy nameplate — ZERO React re-renders!
+        const plate = enemyNameplateRef.current;
+        if (plate) {
+          if (zones?.head) {
+            const x = Math.max(48, Math.min(viewW - 48, zones.head.cx));
+            const y = Math.max(44, zones.head.cy - zones.head.r - 16);
+            plate.style.transform = `translate3d(${x.toFixed(0)}px, ${y.toFixed(0)}px, 0) translate(-50%, -100%)`;
+            plate.style.opacity = '1';
+          } else if (zones && zones.torso.length >= 2) {
+            const topX = (zones.torso[0].x + zones.torso[1].x) * 0.5;
+            const topY = Math.min(zones.torso[0].y, zones.torso[1].y);
+            const x = Math.max(48, Math.min(viewW - 48, topX));
+            const y = Math.max(44, topY - 24);
+            plate.style.transform = `translate3d(${x.toFixed(0)}px, ${y.toFixed(0)}px, 0) translate(-50%, -100%)`;
+            plate.style.opacity = '1';
+          } else {
+            plate.style.opacity = '0';
+          }
+        }
+
+        if (settings.debugOverlay) {
+          setDebugZones(zones);
+          setDebugHit(hit);
+        }
       }
 
-      if (settings.debugOverlay) {
-        setDebugZones(zones);
-        setDebugHit(hit);
-      } else {
-        setDebugZones(null);
-        setDebugHit(null);
-      }
-    }, 68);
+      const elapsed = performance.now() - t0;
+      const delayMs = Math.max(55, Math.min(180, elapsed * 0.75 + 25));
+      timerId = window.setTimeout(runStep, delayMs);
+    };
 
-    return () => window.clearInterval(id);
+    timerId = window.setTimeout(runStep, 40);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
   }, [cameraStatus, evaluateCurrentCrosshair, phase, settings.debugOverlay]);
 
   // Firestore real-time Best-of-3 sync
@@ -616,16 +651,55 @@ export function BattleScreen({
       if (oppKey && map[oppKey]) {
         const opp = map[oppKey];
         setOpponentName(opp.displayName);
-        oppHpRef.current = opp.hp;
-        setOpponentHp(opp.hp);
 
+        // Single-source-of-truth incoming damage via cumulative opp.damageDealt delta!
+        // Never drops hits, never overflows event queues, never double-counts.
+        const oppDmgTotal = Number(opp.damageDealt) || 0;
+        if (oppDmgTotal > latestOppDamageRef.current) {
+          latestOppDamageRef.current = oppDmgTotal;
+        }
+
+        if (
+          phaseRef.current === 'countdown' ||
+          phaseRef.current === 'intermission' ||
+          roundEndedRef.current
+        ) {
+          // Outside active play, sync baseline so prior-round damage never bleeds into next round
+          appliedOppDamageRef.current = latestOppDamageRef.current;
+        } else if (oppDmgTotal > appliedOppDamageRef.current) {
+          const dmgDelta = oppDmgTotal - appliedOppDamageRef.current;
+          appliedOppDamageRef.current = oppDmgTotal;
+
+          soundEngine.play('hurt');
+          setHurtFlashKey((k) => k + 1);
+          triggerScreenShake(1.15);
+          lastDamageTakenMsRef.current = performance.now();
+
+          const nextHp = Math.max(0, hpRef.current - dmgDelta);
+          hpRef.current = nextHp;
+          setHp(nextHp);
+          void updatePlayerState(roomCode, { hp: nextHp });
+
+          if (nextHp === 0) {
+            triggerRoundEnd(opponentUid || 'draw');
+            return;
+          }
+        }
+
+        // Sync opponent HP cleanly without overriding fresh optimistic hits for ~1.4s
+        const nowMs = performance.now();
         if (opp.hp > 0) {
           oppSawPositiveInRoundRef.current = true;
+        }
+        const localHitRecent = nowMs - lastLocalHitMsRef.current < 1400;
+        if (!localHitRecent || opp.hp <= 0 || opp.hp < oppHpRef.current) {
+          oppHpRef.current = opp.hp;
+          setOpponentHp(opp.hp);
         }
 
         const safeToCheckKo =
           oppSawPositiveInRoundRef.current ||
-          performance.now() - roundActiveSinceMsRef.current > 1800;
+          nowMs - roundActiveSinceMsRef.current > 1800;
 
         if (
           phaseRef.current === 'playing' &&
@@ -638,30 +712,15 @@ export function BattleScreen({
       }
     });
 
+    // Events channel is lightweight audio-only for remote gunshots (damage uses opp.damageDealt above)
     const unsubEvents = subscribeRoomEvents(roomCode, (ev) => {
       if (seenEventsRef.current.has(ev.id)) return;
       seenEventsRef.current.add(ev.id);
       if (ev.fromUid === currentUid) return;
-
-      // Strict round isolation: ignore late hits from previous rounds
       if (ev.roundNumber !== currentRoundRef.current) return;
       if (phaseRef.current !== 'playing' || roundEndedRef.current) return;
-
       if (ev.type === 'shot') {
         soundEngine.play('shot');
-      } else if (ev.type === 'hit' && ev.damage > 0) {
-        soundEngine.play('hurt');
-        setHurtFlashKey((k) => k + 1);
-        triggerScreenShake(1.15);
-        lastDamageTakenMsRef.current = performance.now();
-
-        const nextHp = Math.max(0, hpRef.current - ev.damage);
-        hpRef.current = nextHp;
-        setHp(nextHp);
-        void updatePlayerState(roomCode, { hp: nextHp });
-        if (nextHp === 0) {
-          triggerRoundEnd(opponentUid || 'draw');
-        }
       }
     });
 
@@ -892,31 +951,53 @@ export function BattleScreen({
     const hitResult = evaluateCurrentCrosshair();
     const isHit = hitResult.zone !== 'none' && hitResult.damage > 0;
     if (isHit) {
+      lastLocalHitMsRef.current = now;
+      // Optimistically update opponent HP immediately so shooter sees 500 -> 0 live with ZERO lag!
+      const nextOppHp = Math.max(0, oppHpRef.current - hitResult.damage);
+      oppHpRef.current = nextOppHp;
+      setOpponentHp(nextOppHp);
+
       registerLocalHitFeedback(hitResult.zone, hitResult.damage);
-    } else if (now - lastMissBannerMsRef.current > 1100) {
-      lastMissBannerMsRef.current = now;
-      const freshZones = detectorRef.current?.getFreshZones();
-      if (freshZones && freshZones.confidence > 0.15 && freshZones.confidence < 0.52) {
-        showBanner(GameConfig.BANNERS.TARGET_UNCLEAR, 1500);
-      } else {
-        showBanner(GameConfig.BANNERS.KEEP_IN_VIEW, 1400);
+
+      // Send authoritative hit damage immediately (single Firestore write!)
+      void updatePlayerState(roomCode, {
+        shotsFired: shotsRef.current,
+        hits: hitsRef.current,
+        headshots: headshotsRef.current,
+        damageDealt: damageRef.current,
+      });
+    } else {
+      if (now - lastMissBannerMsRef.current > 1100) {
+        lastMissBannerMsRef.current = now;
+        const freshZones = detectorRef.current?.getFreshZones();
+        if (freshZones && freshZones.confidence > 0.15 && freshZones.confidence < 0.52) {
+          showBanner(GameConfig.BANNERS.TARGET_UNCLEAR, 1500);
+        } else {
+          showBanner(GameConfig.BANNERS.KEEP_IN_VIEW, 1400);
+        }
+      }
+
+      // Throttle missed-shot stat updates to avoid spamming Firestore during rapid bursts
+      if (now - lastMissWriteMsRef.current > 600) {
+        lastMissWriteMsRef.current = now;
+        void updatePlayerState(roomCode, {
+          shotsFired: shotsRef.current,
+        });
       }
     }
 
-    eventSeqRef.current += 1;
-    void pushRoomEvent(roomCode, {
-      type: isHit ? 'hit' : 'shot',
-      zone: hitResult.zone,
-      damage: hitResult.damage,
-      roundNumber: currentRoundRef.current,
-      seq: eventSeqRef.current,
-    });
-    void updatePlayerState(roomCode, {
-      shotsFired: shotsRef.current,
-      hits: hitsRef.current,
-      headshots: headshotsRef.current,
-      damageDealt: damageRef.current,
-    });
+    // Throttle remote gunshot sound events so Firestore stays lightning-fast
+    if (isHit || now - lastShotSoundWriteMsRef.current > 450) {
+      lastShotSoundWriteMsRef.current = now;
+      eventSeqRef.current += 1;
+      void pushRoomEvent(roomCode, {
+        type: 'shot',
+        zone: hitResult.zone,
+        damage: 0,
+        roundNumber: currentRoundRef.current,
+        seq: eventSeqRef.current,
+      });
+    }
 
     // Low ammo floor scan warning
     if (nextAmmo === GameConfig.LOW_AMMO_THRESHOLD && spareMagsRef.current === 0) {
@@ -1132,17 +1213,15 @@ export function BattleScreen({
         <canvas ref={fxCanvasRef} className="pointer-events-none absolute inset-0 z-20" />
       </div>
 
-      {/* Floating Red Enemy Nameplate above detected person's head (video 00:01) */}
-      {phase === 'playing' && enemyHeadPos && (
-        <div
-          className="pointer-events-none absolute z-[25] -translate-x-1/2 -translate-y-full transition-all duration-75 ease-out"
-          style={{ left: `${enemyHeadPos.x}px`, top: `${enemyHeadPos.y}px` }}
-        >
-          <div className="font-mono text-[11px] font-bold tracking-wider text-red-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] whitespace-nowrap">
-            {opponentName.toUpperCase()}
-          </div>
+      {/* Floating Red Enemy Nameplate above detected person's head (direct DOM ref = 0 re-renders!) */}
+      <div
+        ref={enemyNameplateRef}
+        className="pointer-events-none absolute left-0 top-0 z-[25] opacity-0 transition-opacity duration-100 will-change-transform"
+      >
+        <div className="font-mono text-[11px] font-bold tracking-wider text-red-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] whitespace-nowrap">
+          {opponentName.toUpperCase()} · {opponentHp}
         </div>
-      )}
+      </div>
 
       {/* Floating AR Magazine Pickup inside room view (video 00:07–00:11) */}
       {phase === 'playing' && magPickup && (
@@ -1251,21 +1330,39 @@ export function BattleScreen({
 
           {/* Center Minimal Names + Round Dots + Notification Banner */}
           <div className="flex flex-col items-center flex-1 max-w-md mx-auto">
-            <div className="flex items-center gap-3 text-[11px] font-mono tracking-wider drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-              <div className="flex items-center gap-1.5">
-                <span className="text-white/95 font-bold uppercase truncate max-w-[90px]">
-                  {displayName}
-                </span>
-                <RoundDots wins={myWins} color={myColor} />
+            <div className="flex items-center gap-2.5 text-[11px] font-mono tracking-wider drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+              <div className="flex flex-col items-start gap-0.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-white/95 font-bold uppercase truncate max-w-[82px]">
+                    {displayName}
+                  </span>
+                  <span className="tabular-nums text-[10px] text-white/80">{hp}</span>
+                  <RoundDots wins={myWins} color={myColor} />
+                </div>
+                <div className="w-24 h-1 rounded-full bg-white/20 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-100 ${getHpBarClass(hp)}`}
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
               </div>
 
-              <span className="text-white/50 text-[9px]">R{roundNumber}</span>
+              <span className="text-white/55 text-[9px] shrink-0">R{roundNumber}</span>
 
-              <div className="flex items-center gap-1.5">
-                <RoundDots wins={oppWins} color={opponentColor} />
-                <span className="text-red-400 font-bold uppercase truncate max-w-[100px] drop-shadow-[0_0_8px_rgba(239,68,68,0.65)]">
-                  {opponentName}
-                </span>
+              <div className="flex flex-col items-end gap-0.5">
+                <div className="flex items-center gap-1.5">
+                  <RoundDots wins={oppWins} color={opponentColor} />
+                  <span className="tabular-nums text-[10px] text-red-200">{opponentHp}</span>
+                  <span className="text-red-400 font-bold uppercase truncate max-w-[86px] drop-shadow-[0_0_8px_rgba(239,68,68,0.65)]">
+                    {opponentName}
+                  </span>
+                </div>
+                <div className="w-24 h-1 rounded-full bg-white/20 overflow-hidden flex justify-end">
+                  <div
+                    className="h-full bg-red-500 transition-all duration-100"
+                    style={{ width: `${Math.max(0, Math.min(100, (opponentHp / GameConfig.MAX_HP) * 100))}%` }}
+                  />
+                </div>
               </div>
             </div>
 
