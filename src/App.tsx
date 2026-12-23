@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { GameConfig } from './game/GameConfig';
 import {
   DEFAULT_SETTINGS,
@@ -76,6 +83,17 @@ export default function App() {
 
   useEffect(() => {
     void testFirestoreConnection();
+    void getRedirectResult(auth)
+      .then(async (res) => {
+        if (res?.user) {
+          const chosenName = res.user.displayName?.slice(0, 24) || 'Raider';
+          setPlayerName((prev) => (prev === 'Raider' ? chosenName : prev));
+          await ensureUserProfile(chosenName);
+        }
+      })
+      .catch((err) => {
+        console.warn('[auth] Redirect sign-in error:', err);
+      });
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       setAuthReady(true);
@@ -119,11 +137,40 @@ export default function App() {
     setScreen('home');
   }, []);
 
-  const handleSignIn = useCallback(async () => {
-    const res = await signInWithPopup(auth, googleProvider);
-    const chosenName = res.user.displayName?.slice(0, 24) || playerName || 'Raider';
-    setPlayerName(chosenName);
-    await ensureUserProfile(chosenName);
+  const handleSignIn = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await signInWithPopup(auth, googleProvider);
+      const chosenName = res.user.displayName?.slice(0, 24) || playerName || 'Raider';
+      setPlayerName(chosenName);
+      await ensureUserProfile(chosenName);
+      return true;
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        throw new Error(
+          `Domain "${host}" is not authorized in Firebase Console. Add it under Authentication → Settings → Authorized domains.`,
+        );
+      }
+
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/web-storage-unsupported'
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return false;
+      }
+
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Sign-in popup was closed. Please try again.');
+      }
+
+      const message = err instanceof Error ? err.message : 'Sign-in failed.';
+      throw new Error(code ? `${message} (${code})` : message);
+    }
   }, [playerName]);
 
   const handleSignOut = useCallback(async () => {

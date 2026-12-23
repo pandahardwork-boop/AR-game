@@ -12,7 +12,7 @@ interface HomeScreenProps {
   authReady: boolean;
   playerName: string;
   onPlayerNameChange: (name: string) => void;
-  onSignIn: () => Promise<void>;
+  onSignIn: () => Promise<boolean>;
   onSignOut: () => Promise<void>;
   onCreateRoom: () => Promise<void>;
   onJoinRoom: (code: string) => Promise<void>;
@@ -48,14 +48,16 @@ export function HomeScreen({
   };
 
   const handleCreate = () => {
-    void requestLandscapeFullscreen();
     if (!user) {
       void runAction(async () => {
-        await onSignIn();
+        const signedIn = await onSignIn();
+        if (!signedIn) return;
+        void requestLandscapeFullscreen();
         await onCreateRoom();
       });
       return;
     }
+    void requestLandscapeFullscreen();
     void runAction(onCreateRoom);
   };
 
@@ -65,14 +67,16 @@ export function HomeScreen({
       setError('Enter 4-letter room code.');
       return;
     }
-    void requestLandscapeFullscreen();
     if (!user) {
       void runAction(async () => {
-        await onSignIn();
+        const signedIn = await onSignIn();
+        if (!signedIn) return;
+        void requestLandscapeFullscreen();
         await onJoinRoom(joinCode);
       });
       return;
     }
+    void requestLandscapeFullscreen();
     void runAction(() => onJoinRoom(joinCode));
   };
 
@@ -115,7 +119,7 @@ export function HomeScreen({
             <button
               type="button"
               disabled={busy || !authReady}
-              onClick={() => void runAction(onSignIn)}
+              onClick={() => void runAction(async () => { await onSignIn(); })}
               className="px-3 py-1.5 rounded-lg bg-white/90 hover:bg-white text-slate-900 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5" />
